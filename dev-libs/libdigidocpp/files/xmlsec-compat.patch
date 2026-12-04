@@ -1,0 +1,103 @@
+From 84053e3bcf74c90d6f08014b29d5573f56c93f22 Mon Sep 17 00:00:00 2001
+From: Rasmus Moorats <xx@nns.ee>
+Date: Tue, 17 Nov 2026 13:44:10 +0200
+Subject: [PATCH] Fix xmlsec compatibility (#779)
+
+Signed-off-by: Rasmus Moorats <xx@nns.ee>
+---
+ README.md                                            | 10 +++++-----
+ debian/copyright                                     |  2 +-
+ prepare_osx_build_environment.sh                     |  5 +++--
+ src/SignatureXAdES_B.cpp                             | 12 +++++++++---
+ src/XMLDocument.h                                    |  4 +++-
+ test/data/test file.txt                              |  1 +
+ test/data/test%20file.txt                            |  1 +
+ test/libdigidocpp_boost.cpp                          |  2 +-
+ vcpkg.json                                           |  2 +-
+ ....3.12.legacy.patch => xmlsec1-1.3.13.legacy.patch |  8 ++++----
+ 10 files changed, 29 insertions(+), 18 deletions(-)
+ create mode 100644 test/data/test file.txt
+ create mode 100644 test/data/test%20file.txt
+ rename xmlsec1-1.3.12.legacy.patch => xmlsec1-1.3.13.legacy.patch (98%)
+
+diff --git a/src/SignatureXAdES_B.cpp b/src/SignatureXAdES_B.cpp
+index 0631aa245..8690e8051 100644
+--- a/src/SignatureXAdES_B.cpp
++++ b/src/SignatureXAdES_B.cpp
+@@ -138,10 +138,15 @@ int initXmlSecCallback()
+                 return {};
+             }
+ 
+-            auto find = [name](auto files) -> const DataFile* {
++            // Since xmlsec 1.3.13 the URI is passed as-is, older versions pass it percent-decoded
++#if VERSION_CHECK(XMLSEC_VERSION_MAJOR, XMLSEC_VERSION_MINOR, XMLSEC_VERSION_SUBMINOR) >= VERSION_CHECK(1, 3, 13)
++            auto find = [uriName = File::fromUriPath(name)](auto files) -> const DataFile* {
++#else
++            auto find = [uriName = string_view(name)](auto files) -> const DataFile* {
++#endif
+                 for(const DataFile *file: files)
+                 {
+-                    if(file->fileName() == name)
++                    if(file->fileName() == uriName)
+                         return file;
+                 }
+                 return {};
+@@ -441,7 +446,8 @@ void SignatureXAdES_B::validate(const string &policy) const
+         X509Cert cert = signingCertificate();
+         cb_doc = bdoc;
+         cb_exception = &exception;
+-        bool result = XMLDocument::verifySignature(signature, cert, &exception);
++        bool result = XMLDocument::verifySignature(signature, cert, &exception,
++            xmlSecTransformUriTypeEmpty | xmlSecTransformUriTypeSameDocument | xmlSecTransformUriTypeRemote);
+         cb_doc = {};
+         cb_exception = {};
+         if(!result)
+diff --git a/src/XMLDocument.h b/src/XMLDocument.h
+index 35b999542..f63ddaad3 100644
+--- a/src/XMLDocument.h
++++ b/src/XMLDocument.h
+@@ -519,7 +519,8 @@ struct XMLDocument: public unique_free_d<xmlFreeDoc>, public XMLNode
+         return xmlSaveFormatFileTo(buf, get(), "UTF-8", format) > 0;
+     }
+ 
+-    static bool verifySignature(XMLNode signature, const X509Cert &cert, [[maybe_unused]] Exception *e = {}) noexcept
++    static bool verifySignature(XMLNode signature, const X509Cert &cert, [[maybe_unused]] Exception *e = {},
++        xmlSecTransformUriType referenceUris = xmlSecTransformUriTypeEmpty | xmlSecTransformUriTypeSameDocument) noexcept
+     {
+         if(!cert)
+             return false;
+@@ -532,6 +533,7 @@ struct XMLDocument: public unique_free_d<xmlFreeDoc>, public XMLNode
+         if(!ctx)
+             return false;
+         ctx->keyInfoReadCtx.flags |= XMLSEC_KEYINFO_FLAGS_X509DATA_DONT_VERIFY_CERTS;
++        ctx->enabledReferenceUris = referenceUris;
+         auto pkey = make_unique_ptr<EVP_PKEY_free>(X509_get_pubkey(cert.handle()));
+         if(!pkey) return false;
+         auto data = make_unique_ptr<xmlSecKeyDataDestroy>(xmlSecOpenSSLEvpKeyAdopt(pkey.get()));
+diff --git a/test/data/test file.txt b/test/data/test file.txt
+new file mode 100644
+index 000000000..190a18037
+--- /dev/null
++++ b/test/data/test file.txt	
+@@ -0,0 +1 @@
++123
+diff --git a/test/data/test%20file.txt b/test/data/test%20file.txt
+new file mode 100644
+index 000000000..190a18037
+--- /dev/null
++++ b/test/data/test%20file.txt
+@@ -0,0 +1 @@
++123
+diff --git a/test/libdigidocpp_boost.cpp b/test/libdigidocpp_boost.cpp
+index 98549b724..2136716b4 100644
+--- a/test/libdigidocpp_boost.cpp
++++ b/test/libdigidocpp_boost.cpp
+@@ -815,7 +815,7 @@ BOOST_TEST_DECORATOR(* boost::unit_test::precondition(networkAvailable))
+ BOOST_AUTO_TEST_CASE_TEMPLATE(files, Doc, DocTypes)
+ {
+     PKCS12Signer signer1("signer1.p12", "signer1");
+-    for(const string &data : {"0123456789~#%&()=`@{[]}'", "öäüõ"})
++    for(const string &data : {"0123456789~#%&()=`@{[]}'", "öäüõ", "test%20file", "test file"})
+     {
+         auto d = Container::createPtr("test." + Doc::EXT);
+         const Signature *s1 = nullptr;

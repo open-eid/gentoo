@@ -23,6 +23,10 @@ REQUIRED_USE="python? ( ${PYTHON_SINGLE_USEFLAG} )"
 
 SRC_URI="https://github.com/open-eid/${PN}/archive/refs/tags/v${PV}.tar.gz -> ${P}.tar"
 
+PATCHES=(
+  "${FILESDIR}/xmlsec-compat.patch"
+)
+
 RDEPEND="dev-libs/libxml2
 	dev-libs/xmlsec[openssl]
 	dev-libs/opensc
